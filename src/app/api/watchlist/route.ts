@@ -1,33 +1,43 @@
 import { NextResponse } from 'next/server';
-import { getWatchlist, createWatchItem } from '@/lib/notion';
-import { isAuthorized } from '@/lib/auth';
+import { getWatchlist, createWatchItem, NotionApiError } from '@/lib/notion';
+import { getNotionCredentials } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
-  if (!isAuthorized(request)) {
+  const creds = getNotionCredentials(request, { requireDatabase: true });
+  if (!creds) {
     return NextResponse.json(
-      { success: false, error: 'Akses ditolak: Password diperlukan' },
+      { success: false, error: 'Notion API Key dan Database ID diperlukan' },
       { status: 401 }
     );
   }
 
   try {
-    const items = await getWatchlist();
-    return NextResponse.json({ success: true, data: items });
+    const result = await getWatchlist(creds.token, creds.databaseId);
+    return NextResponse.json({
+      success: true,
+      data: result.items,
+      meta: {
+        databaseTitle: result.databaseTitle,
+        databaseUrl: result.databaseUrl,
+      },
+    });
   } catch (error: any) {
     console.error('Error in GET /api/watchlist:', error);
+    const status = error instanceof NotionApiError ? error.status : 500;
     return NextResponse.json(
-      { success: false, error: error.message || 'Failed to fetch watchlist' },
-      { status: 500 }
+      { success: false, error: error.message || 'Gagal mengambil data dari Notion' },
+      { status }
     );
   }
 }
 
 export async function POST(request: Request) {
-  if (!isAuthorized(request)) {
+  const creds = getNotionCredentials(request, { requireDatabase: true });
+  if (!creds) {
     return NextResponse.json(
-      { success: false, error: 'Akses ditolak: Password diperlukan' },
+      { success: false, error: 'Notion API Key dan Database ID diperlukan' },
       { status: 401 }
     );
   }
@@ -43,7 +53,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const newItem = await createWatchItem({
+    const newItem = await createWatchItem(creds.token, creds.databaseId, {
       title: title.trim(),
       status: status || 'Watchlist',
       episode: episode || 'None',
@@ -53,9 +63,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: true, data: newItem }, { status: 201 });
   } catch (error: any) {
     console.error('Error in POST /api/watchlist:', error);
+    const status = error instanceof NotionApiError ? error.status : 500;
     return NextResponse.json(
-      { success: false, error: error.message || 'Failed to create item' },
-      { status: 500 }
+      { success: false, error: error.message || 'Gagal menambahkan item' },
+      { status }
     );
   }
 }

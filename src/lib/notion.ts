@@ -1,27 +1,213 @@
-import { WatchItem, WatchStatus } from '@/types/watchlist';
+import { NotionDatabaseOption, WatchItem, WatchStatus } from '@/types/watchlist';
 
-const NOTION_TOKEN = process.env.NOTION_TOKEN;
-const NOTION_DATABASE_ID = process.env.NOTION_DATABASE_ID;
+const NOTION_VERSION = '2022-06-28';
 
-const NOTION_HEADERS = {
-  'Authorization': `Bearer ${NOTION_TOKEN}`,
-  'Notion-Version': '2022-06-28',
-  'Content-Type': 'application/json',
-};
+export class NotionApiError extends Error {
+  status: number;
+
+  constructor(message: string, status = 500) {
+    super(message);
+    this.name = 'NotionApiError';
+    this.status = status;
+  }
+}
+
+function notionHeaders(token: string): Record<string, string> {
+  return {
+    Authorization: `Bearer ${token}`,
+    'Notion-Version': NOTION_VERSION,
+    'Content-Type': 'application/json',
+  };
+}
+
+function parseNotionError(status: number, errorText: string): string {
+  let code = '';
+  let message = errorText;
+
+  try {
+    const parsed = JSON.parse(errorText);
+    code = parsed.code || '';
+    message = parsed.message || errorText;
+  } catch {
+    // Keep raw text
+  }
+
+  if (status === 401 || code === 'unauthorized') {
+    return 'Notion API Key tidak valid atau sudah dicabut. Periksa kembali token kamu.';
+  }
+  if (status === 404 || code === 'object_not_found') {
+    return 'Database Notion tidak ditemukan atau belum dihubungkan ke Integration (klik ⋯ → Connections di halaman database Notion kamu).';
+  }
+  if (status === 403 || code === 'restricted_resource') {
+    return 'Integration kamu tidak memiliki akses ke database Notion ini.';
+  }
+  if (status === 400 && code === 'validation_error') {
+    return `Format Database ID atau kolom Notion tidak cocok: ${message}`;
+  }
+
+  return message || `Notion API error (${status})`;
+}
+
+interface DatabaseSchema {
+  databaseTitle: string;
+  databaseUrl: string;
+  titleKey: string;
+  statusKey: string | null;
+  statusType: 'status' | 'select' | null;
+  episodeKey: string | null;
+  episodeType: 'select' | 'number' | 'rich_text' | null;
+}
+
+export async function getDatabaseSchema(
+  token: string,
+  databaseId: string
+): Promise<DatabaseSchema> {
+  const response = await fetch(`https://api.notion.com/v1/databases/${databaseId}`, {
+    method: 'GET',
+    headers: notionHeaders(token),
+    cache: 'no-store',
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new NotionApiError(parseNotionError(response.status, errorText), response.status);
+  }
+
+  const db = await response.json();
+  const props: Record<string, any> = db.properties || {};
+
+  const databaseTitle =
+    (db.title || []).map((t: any) => t.plain_text).join('').trim() || 'Watchlist Database';
+  const databaseUrl = db.url || 'https://notion.so';
+
+  // Find Title property (prefer "Judul", fallback to any title property)
+  let titleKey = 'Judul';
+  const titleEntry =
+    Object.entries(props).find(([k, v]) => k.toLowerCase() === 'judul' && v?.type === 'title') ||
+    Object.entries(props).find(([, v]) => v?.type === 'title');
+  if (titleEntry) {
+    titleKey = titleEntry[0];
+  }
+
+  // Find Status property (prefer "Status", fallback to any status property)
+  let statusKey: string | null = null;
+  let statusType: 'status' | 'select' | null = null;
+  const statusEntry =
+    Object.entries(props).find(
+      ([k, v]) => k.toLowerCase() === 'status' && (v?.type === 'status' || v?.type === 'select')
+    ) || Object.entries(props).find(([, v]) => v?.type === 'status');
+  if (statusEntry) {
+    statusKey = statusEntry[0];
+    statusType = statusEntry[1].type;
+  }
+
+  // Find Episode property (prefer "Episode")
+  let episodeKey: string | null = null;
+  let episodeType: 'select' | 'number' | 'rich_text' | null = null;
+  const episodeEntry = Object.entries(props).find(
+    ([k, v]) =>
+      k.toLowerCase() === 'episode' &&
+      (v?.type === 'select' || v?.type === 'number' || v?.type === 'rich_text')
+  );
+  if (episodeEntry) {
+    episodeKey = episodeEntry[0];
+    episodeType = episodeEntry[1].type;
+  }
+
+  return {
+    databaseTitle,
+    databaseUrl,
+    titleKey,
+    statusKey,
+    statusType,
+    episodeKey,
+    episodeType,
+  };
+}
+
+export async function discoverNotionDatabases(
+  token: string
+): Promise<NotionDatabaseOption[]> {
+  const response = await fetch('https://api.notion.com/v1/search', {
+    method: 'POST',
+    headers: notionHeaders(token),
+    body: JSON.stringify({
+      filter: {
+        value: 'database',
+        property: 'object',
+      },
+      sort: {
+        direction: 'descending',
+        timestamp: 'last_edited_time',
+      },
+      page_size: 50,
+    }),
+    cache: 'no-store',
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new NotionApiError(parseNotionError(response.status, errorText), response.status);
+  }
+
+  const data = await response.json();
+  return (data.results || []).map((db: any) => {
+    const title =
+      (db.title || []).map((t: any) => t.plain_text).join('').trim() || 'Database Tanpa Nama';
+
+    let icon: string | null = null;
+    if (db.icon) {
+      if (db.icon.type === 'emoji') icon = db.icon.emoji;
+      else if (db.icon.type === 'external') icon = db.icon.external?.url || null;
+      else if (db.icon.type === 'file') icon = db.icon.file?.url || null;
+    }
+
+    return {
+      id: db.id,
+      title,
+      url: db.url || 'https://notion.so',
+      icon,
+    };
+  });
+}
 
 function formatNotionPage(page: any): WatchItem {
-  const props = page.properties || {};
+  const props: Record<string, any> = page.properties || {};
 
-  // Title: "Judul"
-  const titleArr = props.Judul?.title || [];
+  // Title: prefer "Judul", fallback to any title property
+  const titleProp =
+    props.Judul?.type === 'title'
+      ? props.Judul
+      : Object.values(props).find((p: any) => p?.type === 'title');
+  const titleArr = titleProp?.title || [];
   const title = titleArr.map((t: any) => t.plain_text).join('') || 'Tanpa Judul';
 
-  // Status: "Status"
-  const statusName = (props.Status?.status?.name || 'Watchlist') as WatchStatus;
-  const statusColor = props.Status?.status?.color || 'yellow';
+  // Status: prefer "Status", fallback to any status property
+  const statusProp =
+    props.Status || Object.values(props).find((p: any) => p?.type === 'status');
+  const rawStatusName =
+    statusProp?.status?.name || statusProp?.select?.name || 'Watchlist';
+  const statusName = (
+    ['On Going', 'Watchlist', 'Finish'].includes(rawStatusName)
+      ? rawStatusName
+      : 'Watchlist'
+  ) as WatchStatus;
+  const statusColor =
+    statusProp?.status?.color || statusProp?.select?.color || 'yellow';
 
-  // Episode: "Episode"
-  const episode = props.Episode?.select?.name || 'None';
+  // Episode: support select, number, or rich_text
+  const epProp = props.Episode || Object.entries(props).find(([k]) => k.toLowerCase() === 'episode')?.[1];
+  let episode = 'None';
+  if (epProp) {
+    if (epProp.type === 'select') {
+      episode = epProp.select?.name || 'None';
+    } else if (epProp.type === 'number') {
+      episode = epProp.number !== null && epProp.number !== undefined ? String(epProp.number) : 'None';
+    } else if (epProp.type === 'rich_text') {
+      episode =
+        (epProp.rich_text || []).map((t: any) => t.plain_text).join('').trim() || 'None';
+    }
+  }
 
   // Icon
   let icon: string | null = null;
@@ -58,15 +244,17 @@ function formatNotionPage(page: any): WatchItem {
   };
 }
 
-export async function getWatchlist(): Promise<WatchItem[]> {
-  if (!NOTION_TOKEN || !NOTION_DATABASE_ID) {
-    throw new Error('NOTION_TOKEN and NOTION_DATABASE_ID must be set in environment variables');
-  }
+export async function getWatchlist(
+  token: string,
+  databaseId: string
+): Promise<{ items: WatchItem[]; databaseTitle: string; databaseUrl: string }> {
+  const schema = await getDatabaseSchema(token, databaseId);
+  const allResults: any[] = [];
+  let cursor: string | undefined = undefined;
+  let pageCount = 0;
 
-  const response = await fetch(`https://api.notion.com/v1/databases/${NOTION_DATABASE_ID}/query`, {
-    method: 'POST',
-    headers: NOTION_HEADERS,
-    body: JSON.stringify({
+  do {
+    const body: Record<string, any> = {
       sorts: [
         {
           timestamp: 'last_edited_time',
@@ -74,83 +262,116 @@ export async function getWatchlist(): Promise<WatchItem[]> {
         },
       ],
       page_size: 100,
-    }),
-    cache: 'no-store',
-  });
+    };
+    if (cursor) {
+      body.start_cursor = cursor;
+    }
 
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Failed to query Notion database: ${response.status} ${errorText}`);
-  }
+    const response = await fetch(
+      `https://api.notion.com/v1/databases/${databaseId}/query`,
+      {
+        method: 'POST',
+        headers: notionHeaders(token),
+        body: JSON.stringify(body),
+        cache: 'no-store',
+      }
+    );
 
-  const data = await response.json();
-  return (data.results || []).map(formatNotionPage);
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new NotionApiError(parseNotionError(response.status, errorText), response.status);
+    }
+
+    const data = await response.json();
+    allResults.push(...(data.results || []));
+    cursor = data.has_more ? data.next_cursor : undefined;
+    pageCount += 1;
+  } while (cursor && pageCount < 5);
+
+  return {
+    items: allResults.map(formatNotionPage),
+    databaseTitle: schema.databaseTitle,
+    databaseUrl: schema.databaseUrl,
+  };
 }
 
-export async function createWatchItem(params: {
-  title: string;
-  status?: WatchStatus;
-  episode?: string;
-  coverUrl?: string | null;
-  iconUrl?: string | null;
-}): Promise<WatchItem> {
-  if (!NOTION_TOKEN || !NOTION_DATABASE_ID) {
-    throw new Error('NOTION_TOKEN and NOTION_DATABASE_ID must be set in environment variables');
+function buildEpisodeProperty(
+  episodeType: 'select' | 'number' | 'rich_text' | null,
+  episode: string
+) {
+  if (episodeType === 'select') {
+    return { select: { name: episode } };
   }
+  if (episodeType === 'number') {
+    const parsed = parseInt(episode, 10);
+    return { number: isNaN(parsed) ? null : parsed };
+  }
+  if (episodeType === 'rich_text') {
+    return { rich_text: [{ text: { content: episode } }] };
+  }
+  return undefined;
+}
 
+export async function createWatchItem(
+  token: string,
+  databaseId: string,
+  params: {
+    title: string;
+    status?: WatchStatus;
+    episode?: string;
+    coverUrl?: string | null;
+    iconUrl?: string | null;
+  }
+): Promise<WatchItem> {
+  const schema = await getDatabaseSchema(token, databaseId);
   const { title, status = 'Watchlist', episode = 'None', coverUrl, iconUrl } = params;
   const imageUrl = iconUrl || coverUrl;
 
-  const payload: any = {
-    parent: { database_id: NOTION_DATABASE_ID },
-    properties: {
-      Judul: {
-        title: [
-          {
-            text: {
-              content: title,
-            },
-          },
-        ],
-      },
-      Status: {
-        status: {
-          name: status,
-        },
-      },
-      Episode: {
-        select: {
-          name: episode,
-        },
-      },
+  const properties: Record<string, any> = {
+    [schema.titleKey]: {
+      title: [{ text: { content: title } }],
     },
   };
 
+  if (schema.statusKey && schema.statusType) {
+    properties[schema.statusKey] =
+      schema.statusType === 'status'
+        ? { status: { name: status } }
+        : { select: { name: status } };
+  }
+
+  if (schema.episodeKey && schema.episodeType) {
+    const epValue = buildEpisodeProperty(schema.episodeType, episode);
+    if (epValue !== undefined) {
+      properties[schema.episodeKey] = epValue;
+    }
+  }
+
+  const payload: any = {
+    parent: { database_id: databaseId },
+    properties,
+  };
+
   if (imageUrl && imageUrl.startsWith('http')) {
-    // Set both icon and cover so Notion table displays the icon next to title
     payload.icon = {
       type: 'external',
-      external: {
-        url: imageUrl,
-      },
+      external: { url: imageUrl },
     };
     payload.cover = {
       type: 'external',
-      external: {
-        url: imageUrl,
-      },
+      external: { url: imageUrl },
     };
   }
 
   const response = await fetch('https://api.notion.com/v1/pages', {
     method: 'POST',
-    headers: NOTION_HEADERS,
+    headers: notionHeaders(token),
     body: JSON.stringify(payload),
   });
 
   if (!response.ok) {
     const errorText = await response.text();
-    throw new Error(`Failed to create page in Notion: ${response.status} ${errorText}`);
+    throw new NotionApiError(parseNotionError(response.status, errorText), response.status);
   }
 
   const page = await response.json();
@@ -158,6 +379,7 @@ export async function createWatchItem(params: {
 }
 
 export async function updateWatchItem(
+  token: string,
   pageId: string,
   params: {
     title?: string;
@@ -165,40 +387,41 @@ export async function updateWatchItem(
     episode?: string;
     coverUrl?: string | null;
     iconUrl?: string | null;
-  }
+  },
+  databaseId?: string
 ): Promise<WatchItem> {
-  if (!NOTION_TOKEN) {
-    throw new Error('NOTION_TOKEN must be set in environment variables');
-  }
+  const schema = databaseId
+    ? await getDatabaseSchema(token, databaseId)
+    : {
+        databaseTitle: '',
+        databaseUrl: '',
+        titleKey: 'Judul',
+        statusKey: 'Status',
+        statusType: 'status' as const,
+        episodeKey: 'Episode',
+        episodeType: 'select' as const,
+      };
 
-  const properties: any = {};
+  const properties: Record<string, any> = {};
 
   if (params.title !== undefined) {
-    properties.Judul = {
-      title: [
-        {
-          text: {
-            content: params.title,
-          },
-        },
-      ],
+    properties[schema.titleKey] = {
+      title: [{ text: { content: params.title } }],
     };
   }
 
-  if (params.status !== undefined) {
-    properties.Status = {
-      status: {
-        name: params.status,
-      },
-    };
+  if (params.status !== undefined && schema.statusKey && schema.statusType) {
+    properties[schema.statusKey] =
+      schema.statusType === 'status'
+        ? { status: { name: params.status } }
+        : { select: { name: params.status } };
   }
 
-  if (params.episode !== undefined) {
-    properties.Episode = {
-      select: {
-        name: params.episode,
-      },
-    };
+  if (params.episode !== undefined && schema.episodeKey && schema.episodeType) {
+    const epValue = buildEpisodeProperty(schema.episodeType, params.episode);
+    if (epValue !== undefined) {
+      properties[schema.episodeKey] = epValue;
+    }
   }
 
   const body: any = { properties };
@@ -206,18 +429,13 @@ export async function updateWatchItem(
 
   if (imageUrl !== undefined) {
     if (imageUrl && imageUrl.startsWith('http')) {
-      // Set Notion page icon (and cover) so Notion table shows the icon
       body.icon = {
         type: 'external',
-        external: {
-          url: imageUrl,
-        },
+        external: { url: imageUrl },
       };
       body.cover = {
         type: 'external',
-        external: {
-          url: imageUrl,
-        },
+        external: { url: imageUrl },
       };
     } else {
       body.icon = null;
@@ -227,33 +445,29 @@ export async function updateWatchItem(
 
   const response = await fetch(`https://api.notion.com/v1/pages/${pageId}`, {
     method: 'PATCH',
-    headers: NOTION_HEADERS,
+    headers: notionHeaders(token),
     body: JSON.stringify(body),
   });
 
   if (!response.ok) {
     const errorText = await response.text();
-    throw new Error(`Failed to update page in Notion: ${response.status} ${errorText}`);
+    throw new NotionApiError(parseNotionError(response.status, errorText), response.status);
   }
 
   const page = await response.json();
   return formatNotionPage(page);
 }
 
-export async function deleteWatchItem(pageId: string): Promise<boolean> {
-  if (!NOTION_TOKEN) {
-    throw new Error('NOTION_TOKEN must be set in environment variables');
-  }
-
+export async function deleteWatchItem(token: string, pageId: string): Promise<boolean> {
   const response = await fetch(`https://api.notion.com/v1/pages/${pageId}`, {
     method: 'PATCH',
-    headers: NOTION_HEADERS,
+    headers: notionHeaders(token),
     body: JSON.stringify({ archived: true }),
   });
 
   if (!response.ok) {
     const errorText = await response.text();
-    throw new Error(`Failed to delete/archive page in Notion: ${response.status} ${errorText}`);
+    throw new NotionApiError(parseNotionError(response.status, errorText), response.status);
   }
 
   return true;

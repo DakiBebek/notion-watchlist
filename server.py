@@ -26,18 +26,29 @@ def load_env():
 
 load_env()
 
-NOTION_TOKEN = os.environ.get("NOTION_TOKEN", "")
-NOTION_DATABASE_ID = os.environ.get("NOTION_DATABASE_ID", "3c1f8a1f-7e0f-8038-8486-c67398ec30b2")
+NOTION_VERSION = "2022-06-28"
 
-NOTION_HEADERS = {
-    "Authorization": f"Bearer {NOTION_TOKEN}",
-    "Notion-Version": "2022-06-28",
-    "Content-Type": "application/json",
-}
+def extract_database_id(raw):
+    if not raw:
+        return ""
+    cleaned = raw.strip().split("?")[0].split("#")[0]
+    uuid_match = re.search(r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})", cleaned)
+    if uuid_match:
+        return uuid_match.group(1).lower()
+    hex_matches = re.findall(r"([0-9a-fA-F]{32})", cleaned)
+    if hex_matches:
+        h = hex_matches[-1].lower()
+        return f"{h[0:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
+    return cleaned
 
-def call_notion(url, method="GET", data=None):
+def call_notion(url, token, method="GET", data=None):
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Notion-Version": NOTION_VERSION,
+        "Content-Type": "application/json",
+    }
     body = json.dumps(data).encode("utf-8") if data is not None else None
-    req = urllib.request.Request(url, data=body, headers=NOTION_HEADERS, method=method)
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
     with urllib.request.urlopen(req) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
@@ -153,8 +164,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
 
       <div class="flex items-center gap-2">
-        <button onclick="lockSession()" title="Kunci Layar (Keluar)" class="p-2 text-zinc-400 hover:text-white rounded-xl bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 transition">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
+        <button onclick="openSettings()" title="Ganti Notion API Key / Database" class="px-3 py-2 text-xs font-medium text-zinc-300 hover:text-white rounded-xl bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 transition">
+          🔑 API Key
         </button>
         <button onclick="loadWatchlist(true)" id="refreshBtn" title="Sync ulang dari Notion" class="p-2 text-zinc-400 hover:text-white rounded-xl bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 transition">
           <svg id="refreshIcon" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
@@ -315,40 +326,57 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   </div>
   </div>
 
-  <!-- Lock Screen Overlay -->
-  <div id="lockScreen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#09090b] text-zinc-100">
-    <div class="relative w-full max-w-sm rounded-3xl bg-zinc-950/90 border border-zinc-800 p-6 sm:p-8 backdrop-blur-xl shadow-2xl">
+  <!-- Connect Notion Overlay -->
+  <div id="lockScreen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#09090b] text-zinc-100 overflow-y-auto">
+    <div class="relative w-full max-w-md rounded-3xl bg-zinc-950/90 border border-zinc-800 p-6 sm:p-8 backdrop-blur-xl shadow-2xl my-6">
       <div class="flex flex-col items-center text-center mb-6">
         <div class="w-14 h-14 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-white mb-4 shadow-inner text-2xl">
-          🔒
+          🔑
         </div>
-        <h2 class="text-xl font-bold tracking-tight text-white">Akses Terkunci</h2>
-        <p class="text-xs text-zinc-400 mt-1 max-w-[240px] leading-relaxed">
-          Masukkan kata sandi untuk membuka koleksi watchlist Anda.
+        <h2 class="text-xl font-bold tracking-tight text-white">Hubungkan Notion Kamu</h2>
+        <p class="text-xs text-zinc-400 mt-1 max-w-xs leading-relaxed">
+          Masukkan Notion API Key dan Database ID milikmu untuk membuka watchlist.
         </p>
       </div>
 
       <form onsubmit="submitUnlock(event)" class="space-y-4">
         <div>
+          <label class="block text-[11px] font-mono uppercase tracking-wider text-zinc-400 mb-1.5">Notion API Key *</label>
           <input
             type="password"
-            id="pinInput"
+            id="tokenInput"
             autofocus
-            placeholder="Masukkan password..."
-            class="w-full px-4 py-3 rounded-xl bg-zinc-900 border border-zinc-800 focus:border-white text-sm text-white placeholder-zinc-500 focus:outline-none transition tracking-wider font-mono"
+            placeholder="ntn_... atau secret_..."
+            class="w-full px-4 py-3 rounded-xl bg-zinc-900 border border-zinc-800 focus:border-white text-sm text-white placeholder-zinc-500 focus:outline-none transition font-mono"
           />
-          <p id="lockError" class="text-xs text-rose-400 mt-1.5 hidden">Password salah! Akses ditolak.</p>
+          <button type="button" onclick="discoverDatabases()" class="mt-2 w-full py-2 px-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 transition">
+            🔍 Cari Database Otomatis
+          </button>
         </div>
+        <div id="dbListBox" class="hidden space-y-1.5 max-h-32 overflow-y-auto"></div>
+        <div>
+          <label class="block text-[11px] font-mono uppercase tracking-wider text-zinc-400 mb-1.5">Database ID / Link Notion</label>
+          <input
+            type="text"
+            id="dbInput"
+            placeholder="Tempel link database Notion atau ID..."
+            class="w-full px-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-800 focus:border-white text-xs text-white placeholder-zinc-500 focus:outline-none transition font-mono"
+          />
+        </div>
+        <p id="lockError" class="text-xs text-rose-400 hidden"></p>
 
         <button
           type="submit"
           class="w-full py-3 px-4 rounded-xl font-semibold text-sm bg-white hover:bg-zinc-200 text-black transition duration-150 shadow-md flex items-center justify-center gap-2"
         >
-          <span>Buka Akses</span>
+          <span>Hubungkan & Buka Watchlist</span>
         </button>
       </form>
-      <div class="mt-6 pt-5 border-t border-zinc-850/80 text-center">
-        <p class="text-[11px] font-mono text-zinc-500">🔒 Dilindungi sandi keamanan pribadi</p>
+      <div id="disconnectWrapper" class="mt-4 hidden text-center">
+        <button type="button" onclick="disconnectKey()" class="text-xs text-rose-400 hover:underline">Hapus API Key tersimpan</button>
+      </div>
+      <div class="mt-5 pt-4 border-t border-zinc-850/80 text-center">
+        <p class="text-[11px] font-mono text-zinc-500">🔒 Key tersimpan lokal di browser kamu</p>
       </div>
     </div>
   </div>
@@ -394,13 +422,23 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       if (e.key === 'Escape') closeLightbox();
     });
 
+    function getAuthHeaders() {
+      return {
+        'x-notion-token': localStorage.getItem('wl_notion_token') || '',
+        'x-notion-database-id': localStorage.getItem('wl_notion_database_id') || '',
+      };
+    }
+
     async function loadWatchlist(spin = false) {
       if (spin) {
         document.getElementById('refreshIcon').classList.add('animate-spin');
       }
       try {
-        const res = await fetch('/api/watchlist');
+        const res = await fetch('/api/watchlist', { headers: getAuthHeaders() });
         const json = await res.json();
+        if (!res.ok || !json.success) {
+          throw new Error(json.error || 'Gagal memuat dari Notion');
+        }
         allItems = json.data || [];
         updateStats();
         renderItems();
@@ -615,7 +653,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       renderItems();
       await fetch('/api/watchlist/' + id, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: JSON.stringify({ status: newStatus })
       });
     }
@@ -627,7 +665,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       renderItems();
       await fetch('/api/watchlist/' + id, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: JSON.stringify({ episode: nextEp })
       });
     }
@@ -637,7 +675,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       allItems = allItems.filter(i => i.id !== id);
       updateStats();
       renderItems();
-      await fetch('/api/watchlist/' + id, { method: 'DELETE' });
+      await fetch('/api/watchlist/' + id, { method: 'DELETE', headers: getAuthHeaders() });
     }
 
     function openAddModal() {
@@ -689,10 +727,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       try {
         const res = await fetch('/api/watchlist', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
           body: JSON.stringify({ title, status, episode: ep, coverUrl: coverUrl || null })
         });
         const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || 'Gagal simpan');
         allItems.unshift(data.data);
         updateStats();
         renderItems();
@@ -709,8 +748,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     }
 
     function checkAuth() {
-      const pin = localStorage.getItem('wl_auth_pin');
-      if (pin === '160208') {
+      const token = localStorage.getItem('wl_notion_token');
+      const dbId = localStorage.getItem('wl_notion_database_id');
+      if (token && dbId) {
         document.getElementById('lockScreen').classList.add('hidden');
         loadWatchlist();
       } else {
@@ -719,23 +759,69 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       }
     }
 
-    function submitUnlock(e) {
-      e.preventDefault();
-      const val = document.getElementById('pinInput').value.trim();
-      if (val === '160208') {
-        localStorage.setItem('wl_auth_pin', val);
-        document.getElementById('lockError').classList.add('hidden');
-        document.getElementById('lockScreen').classList.add('hidden');
-        loadWatchlist();
-      } else {
-        document.getElementById('lockError').classList.remove('hidden');
+    async function discoverDatabases() {
+      const token = document.getElementById('tokenInput').value.trim();
+      const errEl = document.getElementById('lockError');
+      const listBox = document.getElementById('dbListBox');
+      errEl.classList.add('hidden');
+      if (!token) {
+        errEl.innerText = 'Masukkan Notion API Key terlebih dahulu.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      try {
+        const res = await fetch('/api/notion/databases', { headers: { 'x-notion-token': token } });
+        const json = await res.json();
+        if (!res.ok || !json.success) throw new Error(json.error || 'Token tidak valid');
+        const dbs = json.data || [];
+        if (dbs.length === 0) {
+          errEl.innerText = 'Token valid, tapi belum ada database yang dibagikan ke integration ini.';
+          errEl.classList.remove('hidden');
+          listBox.classList.add('hidden');
+          return;
+        }
+        listBox.innerHTML = dbs.map(d =>
+          `<button type="button" onclick="document.getElementById('dbInput').value='${d.id}'" class="w-full text-left px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-200 flex justify-between"><span class="truncate">${d.title}</span><span class="text-[10px] font-mono text-zinc-500">${d.id.slice(0,8)}</span></button>`
+        ).join('');
+        listBox.classList.remove('hidden');
+        if (dbs.length === 1) document.getElementById('dbInput').value = dbs[0].id;
+      } catch (e) {
+        errEl.innerText = e.message;
+        errEl.classList.remove('hidden');
       }
     }
 
-    function lockSession() {
-      localStorage.removeItem('wl_auth_pin');
+    async function submitUnlock(e) {
+      e.preventDefault();
+      const token = document.getElementById('tokenInput').value.trim();
+      const dbId = document.getElementById('dbInput').value.trim();
+      const errEl = document.getElementById('lockError');
+      errEl.classList.add('hidden');
+      if (!token || !dbId) {
+        errEl.innerText = 'Notion API Key dan Database ID wajib diisi.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      localStorage.setItem('wl_notion_token', token);
+      localStorage.setItem('wl_notion_database_id', dbId);
+      document.getElementById('lockScreen').classList.add('hidden');
+      document.getElementById('loader').classList.remove('hidden');
+      await loadWatchlist();
+    }
+
+    function openSettings() {
+      document.getElementById('tokenInput').value = localStorage.getItem('wl_notion_token') || '';
+      document.getElementById('dbInput').value = localStorage.getItem('wl_notion_database_id') || '';
+      document.getElementById('disconnectWrapper').classList.remove('hidden');
       document.getElementById('lockScreen').classList.remove('hidden');
-      document.getElementById('pinInput').value = '';
+    }
+
+    function disconnectKey() {
+      localStorage.removeItem('wl_notion_token');
+      localStorage.removeItem('wl_notion_database_id');
+      document.getElementById('tokenInput').value = '';
+      document.getElementById('dbInput').value = '';
+      document.getElementById('disconnectWrapper').classList.add('hidden');
       allItems = [];
       renderItems();
     }
@@ -752,7 +838,7 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Notion-Token, X-Notion-Database-Id")
         self.end_headers()
         self.wfile.write(json.dumps(data).encode("utf-8"))
 
@@ -760,8 +846,15 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Notion-Token, X-Notion-Database-Id")
         self.end_headers()
+
+    def get_creds(self, require_db=True):
+        token = (self.headers.get("X-Notion-Token") or "").strip()
+        db_id = extract_database_id(self.headers.get("X-Notion-Database-Id") or "")
+        if not token or (require_db and not db_id):
+            return None, None
+        return token, db_id
 
     def do_GET(self):
         if self.path == "/" or self.path == "/index.html":
@@ -769,10 +862,34 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
             self.wfile.write(HTML_TEMPLATE.encode("utf-8"))
-        elif self.path == "/api/watchlist":
+        elif self.path == "/api/notion/databases":
+            token, _ = self.get_creds(require_db=False)
+            if not token:
+                self.send_json(401, {"success": False, "error": "Notion API Key wajib diisi"})
+                return
             try:
                 data = call_notion(
-                    f"https://api.notion.com/v1/databases/{NOTION_DATABASE_ID}/query",
+                    "https://api.notion.com/v1/search",
+                    token,
+                    method="POST",
+                    data={"filter": {"value": "database", "property": "object"}, "page_size": 50},
+                )
+                dbs = []
+                for db in data.get("results", []):
+                    title = "".join(t.get("plain_text", "") for t in db.get("title", [])) or "Database Tanpa Nama"
+                    dbs.append({"id": db.get("id"), "title": title, "url": db.get("url", "https://notion.so")})
+                self.send_json(200, {"success": True, "data": dbs})
+            except Exception as e:
+                self.send_json(500, {"success": False, "error": str(e)})
+        elif self.path == "/api/watchlist":
+            token, db_id = self.get_creds(require_db=True)
+            if not token:
+                self.send_json(401, {"success": False, "error": "Notion API Key dan Database ID diperlukan"})
+                return
+            try:
+                data = call_notion(
+                    f"https://api.notion.com/v1/databases/{db_id}/query",
+                    token,
                     method="POST",
                     data={"sorts": [{"timestamp": "last_edited_time", "direction": "descending"}], "page_size": 100}
                 )
@@ -825,6 +942,10 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
             else:
                 self.send_json(400, {"success": False, "error": "File tidak ditemukan"})
         elif self.path == "/api/watchlist":
+            token, db_id = self.get_creds(require_db=True)
+            if not token:
+                self.send_json(401, {"success": False, "error": "Notion API Key dan Database ID diperlukan"})
+                return
             length = int(self.headers.get("Content-Length", 0))
             body = json.loads(self.rfile.read(length).decode("utf-8"))
             title = body.get("title", "")
@@ -833,7 +954,7 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
             cover_url = body.get("coverUrl")
             try:
                 payload = {
-                    "parent": {"database_id": NOTION_DATABASE_ID},
+                    "parent": {"database_id": db_id},
                     "properties": {
                         "Judul": {"title": [{"text": {"content": title}}]},
                         "Status": {"status": {"name": status}},
@@ -843,7 +964,7 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
                 if cover_url and cover_url.startswith("http"):
                     payload["icon"] = {"type": "external", "external": {"url": cover_url}}
                     payload["cover"] = {"type": "external", "external": {"url": cover_url}}
-                page = call_notion("https://api.notion.com/v1/pages", method="POST", data=payload)
+                page = call_notion("https://api.notion.com/v1/pages", token, method="POST", data=payload)
                 self.send_json(201, {"success": True, "data": format_notion_page(page)})
             except Exception as e:
                 self.send_json(500, {"success": False, "error": str(e)})
@@ -854,6 +975,10 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
     def do_PATCH(self):
         match = re.match(r"^/api/watchlist/([^/]+)$", self.path)
         if match:
+            token, _ = self.get_creds(require_db=False)
+            if not token:
+                self.send_json(401, {"success": False, "error": "Notion API Key diperlukan"})
+                return
             page_id = match.group(1)
             length = int(self.headers.get("Content-Length", 0))
             body = json.loads(self.rfile.read(length).decode("utf-8"))
@@ -877,6 +1002,7 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
             try:
                 page = call_notion(
                     f"https://api.notion.com/v1/pages/{page_id}",
+                    token,
                     method="PATCH",
                     data=req_body
                 )
@@ -890,9 +1016,13 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
     def do_DELETE(self):
         match = re.match(r"^/api/watchlist/([^/]+)$", self.path)
         if match:
+            token, _ = self.get_creds(require_db=False)
+            if not token:
+                self.send_json(401, {"success": False, "error": "Notion API Key diperlukan"})
+                return
             page_id = match.group(1)
             try:
-                call_notion(f"https://api.notion.com/v1/pages/{page_id}", method="PATCH", data={"archived": True})
+                call_notion(f"https://api.notion.com/v1/pages/{page_id}", token, method="PATCH", data={"archived": True})
                 self.send_json(200, {"success": True, "message": "Archived"})
             except Exception as e:
                 self.send_json(500, {"success": False, "error": str(e)})

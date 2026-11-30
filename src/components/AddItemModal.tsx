@@ -44,12 +44,6 @@ export default function AddItemModal({ isOpen, onClose, onAdd }: AddItemModalPro
 
     const activeKey = imgbbKey.trim() || (typeof window !== 'undefined' ? localStorage.getItem('imgbb_api_key') || '' : '');
 
-    if (!activeKey) {
-      setShowKeyInput(true);
-      setError('Untuk upload file dari HP/laptop, masukkan ImgBB API Key gratis sekali saja di bawah (atau gunakan tab "Link URL" untuk paste link gambar langsung).');
-      return;
-    }
-
     const localUrl = URL.createObjectURL(file);
     setImagePreview(localUrl);
     setError(null);
@@ -59,17 +53,35 @@ export default function AddItemModal({ isOpen, onClose, onAdd }: AddItemModalPro
       const formData = new FormData();
       formData.append('image', file);
 
-      const res = await fetch(`https://api.imgbb.com/1/upload?key=${activeKey}`, {
-        method: 'POST',
-        body: formData,
-      });
+      let uploadedUrl = '';
 
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data?.error?.message || 'Gagal mengupload ke ImgBB. Pastikan API key benar.');
+      if (activeKey) {
+        const res = await fetch(`https://api.imgbb.com/1/upload?key=${activeKey}`, {
+          method: 'POST',
+          body: formData,
+        });
+
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data?.error?.message || 'Gagal mengupload ke ImgBB. Pastikan API key benar.');
+        }
+
+        uploadedUrl = data.data.display_url || data.data.url;
+      } else {
+        const notionToken = typeof window !== 'undefined' ? localStorage.getItem('wl_notion_token') || '' : '';
+        const res = await fetch('/api/upload', {
+          method: 'POST',
+          headers: notionToken ? { 'x-notion-token': notionToken } : {},
+          body: formData,
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success || !data.url) {
+          setShowKeyInput(true);
+          throw new Error(data?.error || 'Gagal mengunggah gambar');
+        }
+        uploadedUrl = data.url;
       }
 
-      const uploadedUrl = data.data.display_url || data.data.url;
       setCoverUrl(uploadedUrl);
       setImagePreview(uploadedUrl);
     } catch (err: any) {

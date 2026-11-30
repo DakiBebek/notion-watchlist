@@ -7,55 +7,105 @@ import WatchlistCard from '@/components/WatchlistCard';
 import AddItemModal from '@/components/AddItemModal';
 import EditItemModal from '@/components/EditItemModal';
 import ImageLightbox from '@/components/ImageLightbox';
-import LockScreen from '@/components/LockScreen';
+import ConnectScreen from '@/components/ConnectScreen';
+import SettingsModal from '@/components/SettingsModal';
 import SkeletonGrid from '@/components/SkeletonGrid';
-import { WatchItem, WatchStatus, WatchlistStats } from '@/types/watchlist';
-import { Search, Film, AlertCircle, RefreshCw, ArrowUpDown, X, Plus, RotateCcw } from 'lucide-react';
+import { NotionCredentials, WatchItem, WatchStatus, WatchlistStats } from '@/types/watchlist';
+import { Search, Film, AlertCircle, ArrowUpDown, X, Plus, RotateCcw, KeyRound } from 'lucide-react';
+
+const STORAGE_KEYS = {
+  TOKEN: 'wl_notion_token',
+  DATABASE_ID: 'wl_notion_database_id',
+  DB_TITLE: 'wl_notion_db_title',
+  DB_URL: 'wl_notion_db_url',
+};
 
 export default function HomePage() {
   const [items, setItems] = useState<WatchItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [connectError, setConnectError] = useState<string | null>(null);
 
-  // Authentication Lock state
-  const [isUnlocked, setIsUnlocked] = useState<boolean | null>(null);
+  // User-provided Notion credentials (undefined = initializing, null = not connected)
+  const [credentials, setCredentials] = useState<NotionCredentials | null | undefined>(undefined);
 
   // Filters, Search & Sorting
   const [activeFilter, setActiveFilter] = useState<WatchStatus | 'All'>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [formatFilter, setFormatFilter] = useState<'all' | 'movie' | 'series'>('all');
-  const [sortBy, setSortBy] = useState<'updatedDesc' | 'updatedAsc' | 'titleAsc' | 'titleDesc' | 'episodeDesc' | 'episodeAsc'>('updatedDesc');
+  const [sortBy, setSortBy] = useState<
+    'updatedDesc' | 'updatedAsc' | 'titleAsc' | 'titleDesc' | 'episodeDesc' | 'episodeAsc'
+  >('updatedDesc');
 
   // Modals
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<WatchItem | null>(null);
   const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null);
 
-  const getAuthHeaders = () => {
-    const pin = typeof window !== 'undefined' ? localStorage.getItem('wl_auth_pin') || '160208' : '160208';
+  const getAuthHeaders = (creds: NotionCredentials | null | undefined = credentials): Record<string, string> => {
+    if (!creds) return {};
     return {
-      'x-watchlist-pin': pin,
+      'x-notion-token': creds.token,
+      'x-notion-database-id': creds.databaseId,
     };
   };
 
+  const persistCredentials = (creds: NotionCredentials) => {
+    localStorage.setItem(STORAGE_KEYS.TOKEN, creds.token);
+    localStorage.setItem(STORAGE_KEYS.DATABASE_ID, creds.databaseId);
+    if (creds.databaseTitle) {
+      localStorage.setItem(STORAGE_KEYS.DB_TITLE, creds.databaseTitle);
+    }
+    if (creds.databaseUrl) {
+      localStorage.setItem(STORAGE_KEYS.DB_URL, creds.databaseUrl);
+    }
+  };
+
+  const clearPersistedCredentials = () => {
+    localStorage.removeItem(STORAGE_KEYS.TOKEN);
+    localStorage.removeItem(STORAGE_KEYS.DATABASE_ID);
+    localStorage.removeItem(STORAGE_KEYS.DB_TITLE);
+    localStorage.removeItem(STORAGE_KEYS.DB_URL);
+    // Clean up legacy PIN storage if any
+    localStorage.removeItem('wl_auth_pin');
+    document.cookie = 'wl_pin=; path=/; max-age=0; SameSite=Lax';
+  };
+
   // Fetch watchlist from Next.js API
-  const fetchWatchlist = async (isManual = false) => {
+  const fetchWatchlist = async (
+    activeCreds: NotionCredentials | null | undefined = credentials,
+    isManual = false
+  ) => {
+    if (!activeCreds) return;
     if (isManual) setIsRefreshing(true);
     setError(null);
+
     try {
       const res = await fetch('/api/watchlist', {
-        headers: getAuthHeaders(),
+        headers: getAuthHeaders(activeCreds),
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
         if (res.status === 401) {
-          handleLock();
+          setConnectError(json.error || 'Notion API Key tidak valid. Silakan masukkan kembali.');
+          handleDisconnect();
           return;
         }
         throw new Error(json.error || 'Gagal mengambil data dari Notion');
       }
+
       setItems(json.data || []);
+      if (json.meta) {
+        const updatedCreds: NotionCredentials = {
+          ...activeCreds,
+          databaseTitle: json.meta.databaseTitle || activeCreds.databaseTitle,
+          databaseUrl: json.meta.databaseUrl || activeCreds.databaseUrl,
+        };
+        setCredentials(updatedCreds);
+        persistCredentials(updatedCreds);
+      }
     } catch (err: any) {
       console.error(err);
       setError(err.message || 'Terjadi kesalahan saat memuat watchlist');
@@ -66,30 +116,46 @@ export default function HomePage() {
   };
 
   useEffect(() => {
-    const savedPin = localStorage.getItem('wl_auth_pin');
-    if (savedPin === '160208') {
-      document.cookie = 'wl_pin=160208; path=/; max-age=31536000; SameSite=Lax';
-      setIsUnlocked(true);
-      fetchWatchlist();
+    const savedToken = localStorage.getItem(STORAGE_KEYS.TOKEN);
+    const savedDbId = localStorage.getItem(STORAGE_KEYS.DATABASE_ID);
+
+    if (savedToken && savedDbId) {
+      const loadedCreds: NotionCredentials = {
+        token: savedToken,
+        databaseId: savedDbId,
+        databaseTitle: localStorage.getItem(STORAGE_KEYS.DB_TITLE) || undefined,
+        databaseUrl: localStorage.getItem(STORAGE_KEYS.DB_URL) || undefined,
+      };
+      setCredentials(loadedCreds);
+      fetchWatchlist(loadedCreds);
     } else {
-      setIsUnlocked(false);
+      setCredentials(null);
       setLoading(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleUnlock = (enteredPin: string) => {
-    localStorage.setItem('wl_auth_pin', enteredPin);
-    document.cookie = `wl_pin=${enteredPin}; path=/; max-age=31536000; SameSite=Lax`;
-    setIsUnlocked(true);
-    setLoading(true);
-    fetchWatchlist();
+  const handleConnect = (creds: NotionCredentials, initialItems?: WatchItem[]) => {
+    setConnectError(null);
+    setError(null);
+    persistCredentials(creds);
+    setCredentials(creds);
+
+    if (initialItems) {
+      setItems(initialItems);
+      setLoading(false);
+    } else {
+      setLoading(true);
+      fetchWatchlist(creds);
+    }
   };
 
-  const handleLock = () => {
-    localStorage.removeItem('wl_auth_pin');
-    document.cookie = 'wl_pin=; path=/; max-age=0; SameSite=Lax';
-    setIsUnlocked(false);
+  const handleDisconnect = () => {
+    clearPersistedCredentials();
+    setCredentials(null);
     setItems([]);
+    setError(null);
+    setLoading(false);
   };
 
   // Compute stats
@@ -112,12 +178,10 @@ export default function HomePage() {
   // Filtered & Sorted items
   const filteredItems = useMemo(() => {
     const list = items.filter((item) => {
-      // Status filter
       if (activeFilter !== 'All' && item.status !== activeFilter) {
         return false;
       }
 
-      // Format filter
       if (formatFilter === 'movie' && item.episode !== 'Movie') {
         return false;
       }
@@ -125,7 +189,6 @@ export default function HomePage() {
         return false;
       }
 
-      // Search query
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
         return item.title.toLowerCase().includes(query);
@@ -134,7 +197,6 @@ export default function HomePage() {
       return true;
     });
 
-    // Sorting conditions
     return list.sort((a, b) => {
       if (sortBy === 'updatedDesc') {
         return new Date(b.lastEditedTime).getTime() - new Date(a.lastEditedTime).getTime();
@@ -269,8 +331,8 @@ export default function HomePage() {
     }
   };
 
-  // If auth state is initializing
-  if (isUnlocked === null) {
+  // Initializing credentials state
+  if (credentials === undefined) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#09090b]">
         <div className="w-7 h-7 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -278,37 +340,48 @@ export default function HomePage() {
     );
   }
 
-  // If locked, render LockScreen
-  if (isUnlocked === false) {
-    return <LockScreen onUnlock={handleUnlock} />;
+  // Not connected -> show ConnectScreen for user's own Notion API Key
+  if (credentials === null) {
+    return <ConnectScreen onConnect={handleConnect} initialError={connectError} />;
   }
 
   return (
     <div className="min-h-screen flex flex-col bg-[#09090b] text-zinc-100 selection:bg-white selection:text-black">
       <Navbar
         onAddClick={() => setIsAddOpen(true)}
-        onRefresh={() => fetchWatchlist(true)}
+        onRefresh={() => fetchWatchlist(credentials, true)}
         isRefreshing={isRefreshing}
-        onLock={handleLock}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+        databaseTitle={credentials.databaseTitle}
+        databaseUrl={credentials.databaseUrl}
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
         {/* Error banner if any */}
         {error && (
-          <div className="mb-6 p-4 rounded-2xl bg-zinc-950 border border-zinc-800 flex items-center justify-between shadow-lg">
+          <div className="mb-6 p-4 rounded-2xl bg-zinc-950 border border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
             <div className="flex items-center gap-3">
-              <AlertCircle className="w-5 h-5 text-zinc-400 shrink-0" />
+              <AlertCircle className="w-5 h-5 text-rose-400 shrink-0" />
               <div>
                 <p className="text-sm font-semibold text-white">Gagal tersambung ke Notion</p>
-                <p className="text-xs text-zinc-500 mt-0.5">{error}</p>
+                <p className="text-xs text-zinc-400 mt-0.5">{error}</p>
               </div>
             </div>
-            <button
-              onClick={() => fetchWatchlist(true)}
-              className="px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-white text-black hover:bg-zinc-200 transition shadow-sm"
-            >
-              Coba Lagi
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                onClick={() => setIsSettingsOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 transition"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Ubah API Key</span>
+              </button>
+              <button
+                onClick={() => fetchWatchlist(credentials, true)}
+                className="px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-white text-black hover:bg-zinc-200 transition shadow-sm"
+              >
+                Coba Lagi
+              </button>
+            </div>
           </div>
         )}
 
@@ -384,9 +457,13 @@ export default function HomePage() {
               >
                 <span>Series</span>
                 {formatCounts.series > 0 && (
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                    formatFilter === 'series' ? 'bg-zinc-200 text-black' : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
-                  }`}>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                      formatFilter === 'series'
+                        ? 'bg-zinc-200 text-black'
+                        : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
+                    }`}
+                  >
                     {formatCounts.series}
                   </span>
                 )}
@@ -401,9 +478,13 @@ export default function HomePage() {
               >
                 <span>Movie</span>
                 {formatCounts.movie > 0 && (
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                    formatFilter === 'movie' ? 'bg-zinc-200 text-black' : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
-                  }`}>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                      formatFilter === 'movie'
+                        ? 'bg-zinc-200 text-black'
+                        : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
+                    }`}
+                  >
                     {formatCounts.movie}
                   </span>
                 )}
@@ -462,6 +543,15 @@ export default function HomePage() {
           </div>
         )}
       </main>
+
+      {/* Settings / Switch API Key Modal */}
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        currentCreds={credentials}
+        onUpdateCreds={handleConnect}
+        onDisconnect={handleDisconnect}
+      />
 
       {/* Add Item Modal */}
       <AddItemModal

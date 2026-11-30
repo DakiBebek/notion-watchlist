@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
-import { isAuthorized } from '@/lib/auth';
+import { getNotionCredentials } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: Request) {
-  if (!isAuthorized(request)) {
+  const creds = getNotionCredentials(request, { requireDatabase: false });
+  if (!creds) {
     return NextResponse.json(
-      { success: false, error: 'Akses ditolak: Password diperlukan' },
+      { success: false, error: 'Akses ditolak: Notion API Key diperlukan' },
       { status: 401 }
     );
   }
@@ -22,9 +23,11 @@ export async function POST(request: Request) {
       );
     }
 
-    // 1. If IMGBB_API_KEY is configured by user in .env / Vercel, try ImgBB first
-    const imgbbKey = process.env.IMGBB_API_KEY;
-    if (imgbbKey && imgbbKey.trim()) {
+    // 1. Prefer user-provided ImgBB key (via header), or optional server env fallback
+    const headerImgbbKey = request.headers.get('x-imgbb-key');
+    const imgbbKey = headerImgbbKey?.trim() || process.env.IMGBB_API_KEY?.trim();
+
+    if (imgbbKey) {
       try {
         const bytes = await file.arrayBuffer();
         const base64Image = Buffer.from(bytes).toString('base64');
@@ -32,7 +35,7 @@ export async function POST(request: Request) {
         uploadBody.append('image', base64Image);
         uploadBody.append('name', file.name.replace(/[^a-zA-Z0-9_-]/g, '_'));
 
-        const res = await fetch(`https://api.imgbb.com/1/upload?key=${imgbbKey.trim()}`, {
+        const res = await fetch(`https://api.imgbb.com/1/upload?key=${imgbbKey}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: uploadBody.toString(),
@@ -63,7 +66,6 @@ export async function POST(request: Request) {
 
       const data = await res.json();
       if (res.ok && data.status === 'success' && data.data?.url) {
-        // Convert to direct download/render link (https://tmpfiles.org/123/img.png -> https://tmpfiles.org/dl/123/img.png)
         const rawUrl = data.data.url;
         const directUrl = rawUrl.replace('https://tmpfiles.org/', 'https://tmpfiles.org/dl/');
         return NextResponse.json({ success: true, url: directUrl });
@@ -76,7 +78,7 @@ export async function POST(request: Request) {
       {
         success: false,
         error:
-          'Gagal mengunggah gambar. Kamu bisa copy-paste link gambar langsung di kolom "Link URL", atau tambahkan IMGBB_API_KEY gratis dari api.imgbb.com di Vercel.',
+          'Gagal mengunggah gambar. Kamu bisa copy-paste link gambar langsung di kolom "Link URL", atau masukkan ImgBB API Key gratis dari api.imgbb.com.',
       },
       { status: 500 }
     );

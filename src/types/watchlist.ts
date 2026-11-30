@@ -18,3 +18,17 @@ export interface WatchlistStats {
   watchlist: number;
   finish: number;
 }
+
+export interface NotionDatabaseOption {
+  id: string;
+  title: string;
+  url: string;
+  icon: string | null;
+}
+
+export interface NotionCredentials {
+  token: string;
+  databaseId: string;
+  databaseTitle?: string;
+  databaseUrl?: string;
+}

@@ -59,15 +59,10 @@ Lalu buka di browser kamu:
 1. Buka [vercel.com](https://vercel.com) dan login (bisa langsung pakai akun GitHub).
 2. Klik tombol **"Add New..."** -> **"Project"**.
 3. Pilih repository `notion-watchlist` yang baru saja kamu push.
-4. Di bagian **Environment Variables**, tambahkan 2 variabel berikut:
-
-| Key | Value |
-|---|---|
-| `NOTION_TOKEN` | Token Notion Integration kamu (`ntn_...`) |
-| `NOTION_DATABASE_ID` | `3c1f8a1f-7e0f-8038-8486-c67398ec30b2` |
-
+4. Tidak perlu mengatur `NOTION_TOKEN` atau `NOTION_DATABASE_ID` di Environment Variables! Setiap pengunjung web ini bisa langsung memasukkan **Notion API Key** & memilih **Database Notion** mereka masing-masing di halaman awal (tersimpan lokal di browser mereka).
+   - *(Opsional)* Kamu bisa menambahkan `IMGBB_API_KEY` jika ingin menyediakan default API key untuk upload gambar.
 5. Klik tombol **"Deploy"**!
-6. Dalam 1-2 menit, web kamu sudah aktif di URL publik (contoh: `https://notion-watchlist.vercel.app`).
+6. Dalam 1-2 menit, web kamu sudah aktif di URL publik (contoh: `https://notion-watchlist.vercel.app`) dan siap dipakai oleh siapa saja.
 
 ---
 
