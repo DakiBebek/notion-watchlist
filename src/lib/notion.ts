@@ -58,7 +58,27 @@ interface DatabaseSchema {
   episodeType: 'select' | 'number' | 'rich_text' | null;
 }
 
+// In-memory schema cache (best-effort per server instance) to avoid an extra
+// Notion round-trip on every create/update/list request.
+const SCHEMA_TTL_MS = 5 * 60 * 1000;
+const schemaCache = new Map<string, { schema: DatabaseSchema; expires: number }>();
+
 export async function getDatabaseSchema(
+  token: string,
+  databaseId: string
+): Promise<DatabaseSchema> {
+  const cacheKey = `${token.slice(-12)}:${databaseId}`;
+  const cached = schemaCache.get(cacheKey);
+  if (cached && cached.expires > Date.now()) {
+    return cached.schema;
+  }
+  const schema = await fetchDatabaseSchema(token, databaseId);
+  if (schemaCache.size > 200) schemaCache.clear();
+  schemaCache.set(cacheKey, { schema, expires: Date.now() + SCHEMA_TTL_MS });
+  return schema;
+}
+
+async function fetchDatabaseSchema(
   token: string,
   databaseId: string
 ): Promise<DatabaseSchema> {
@@ -248,7 +268,9 @@ export async function getWatchlist(
   token: string,
   databaseId: string
 ): Promise<{ items: WatchItem[]; databaseTitle: string; databaseUrl: string }> {
-  const schema = await getDatabaseSchema(token, databaseId);
+  // Fetch schema in parallel with the first query page instead of sequentially
+  const schemaPromise = getDatabaseSchema(token, databaseId);
+  schemaPromise.catch(() => {}); // avoid unhandled rejection if the query below throws first
   const allResults: any[] = [];
   let cursor: string | undefined = undefined;
   let pageCount = 0;
@@ -287,6 +309,8 @@ export async function getWatchlist(
     cursor = data.has_more ? data.next_cursor : undefined;
     pageCount += 1;
   } while (cursor && pageCount < 5);
+
+  const schema = await schemaPromise;
 
   return {
     items: allResults.map(formatNotionPage),

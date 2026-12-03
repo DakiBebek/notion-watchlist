@@ -13,7 +13,7 @@ interface WatchlistCardProps {
   onImageClick?: (url: string, title: string) => void;
 }
 
-export default function WatchlistCard({
+export default React.memo(function WatchlistCard({
   item,
   onUpdateStatus,
   onIncrementEpisode,
@@ -97,17 +97,21 @@ export default function WatchlistCard({
               className="relative w-full h-full cursor-zoom-in group/img flex items-center justify-center overflow-hidden bg-zinc-950"
               title="Klik untuk melihat ukuran penuh"
             >
-              {/* Blurred ambient background */}
+              {/* Blurred ambient background (low priority, decorative) */}
               <img
                 src={cardImage}
                 alt=""
                 aria-hidden="true"
+                loading="lazy"
+                decoding="async"
                 className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-25 scale-125 pointer-events-none select-none"
               />
               {/* Uncropped full image */}
               <img
                 src={cardImage}
                 alt={item.title}
+                loading="lazy"
+                decoding="async"
                 onLoad={() => setImageLoaded(true)}
                 onError={() => setImageError(true)}
                 className={`relative z-10 w-full h-full object-contain p-1 transition-all duration-300 drop-shadow-md group-hover:scale-[1.03] ${
@@ -286,4 +290,4 @@ export default function WatchlistCard({
       </div>
     </div>
   );
-}
+});

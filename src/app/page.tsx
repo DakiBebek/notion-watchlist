@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, useDeferredValue } from 'react';
 import Navbar from '@/components/Navbar';
 import StatsCards from '@/components/StatsCards';
 import WatchlistCard from '@/components/WatchlistCard';
@@ -33,6 +33,7 @@ export default function HomePage() {
   // Filters, Search & Sorting
   const [activeFilter, setActiveFilter] = useState<WatchStatus | 'All'>('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearch = useDeferredValue(searchQuery);
   const [formatFilter, setFormatFilter] = useState<'all' | 'movie' | 'series'>('all');
   const [sortBy, setSortBy] = useState<
     'updatedDesc' | 'updatedAsc' | 'titleAsc' | 'titleDesc' | 'episodeDesc' | 'episodeAsc'
@@ -189,8 +190,8 @@ export default function HomePage() {
         return false;
       }
 
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase();
+      if (deferredSearch.trim()) {
+        const query = deferredSearch.toLowerCase();
         return item.title.toLowerCase().includes(query);
       }
 
@@ -222,11 +223,17 @@ export default function HomePage() {
       }
       return 0;
     });
-  }, [items, activeFilter, formatFilter, searchQuery, sortBy]);
+  }, [items, activeFilter, formatFilter, deferredSearch, sortBy]);
+
+  // Refs so card handlers stay referentially stable (lets React.memo skip re-rendering cards)
+  const itemsRef = useRef<WatchItem[]>(items);
+  const credsRef = useRef<NotionCredentials | null | undefined>(credentials);
+  itemsRef.current = items;
+  credsRef.current = credentials;
 
   // Update Status Handler (Optimistic)
-  const handleUpdateStatus = async (id: string, newStatus: WatchStatus) => {
-    const prevItems = [...items];
+  const handleUpdateStatus = useCallback(async (id: string, newStatus: WatchStatus) => {
+    const prevItems = [...itemsRef.current];
     setItems((curr) =>
       curr.map((it) => (it.id === id ? { ...it, status: newStatus } : it))
     );
@@ -234,7 +241,7 @@ export default function HomePage() {
     try {
       const res = await fetch(`/api/watchlist/${id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders(credsRef.current) },
         body: JSON.stringify({ status: newStatus }),
       });
       const data = await res.json();
@@ -245,14 +252,14 @@ export default function HomePage() {
       alert(`Gagal sinkron status ke Notion: ${err.message}`);
       setItems(prevItems);
     }
-  };
+  }, []);
 
   // Increment Episode Handler (Optimistic)
-  const handleIncrementEpisode = async (id: string, currentEp: string) => {
+  const handleIncrementEpisode = useCallback(async (id: string, currentEp: string) => {
     const epNum = parseInt(currentEp, 10);
     const nextEp = isNaN(epNum) ? '1' : String(epNum + 1);
 
-    const prevItems = [...items];
+    const prevItems = [...itemsRef.current];
     setItems((curr) =>
       curr.map((it) => (it.id === id ? { ...it, episode: nextEp } : it))
     );
@@ -260,7 +267,7 @@ export default function HomePage() {
     try {
       const res = await fetch(`/api/watchlist/${id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders(credsRef.current) },
         body: JSON.stringify({ episode: nextEp }),
       });
       const data = await res.json();
@@ -271,7 +278,7 @@ export default function HomePage() {
       alert(`Gagal update episode ke Notion: ${err.message}`);
       setItems(prevItems);
     }
-  };
+  }, []);
 
   // Add Item Handler
   const handleAddItem = async (newItemData: {
@@ -312,14 +319,14 @@ export default function HomePage() {
   };
 
   // Delete Item Handler
-  const handleDeleteItem = async (id: string) => {
-    const prevItems = [...items];
+  const handleDeleteItem = useCallback(async (id: string) => {
+    const prevItems = [...itemsRef.current];
     setItems((curr) => curr.filter((it) => it.id !== id));
 
     try {
       const res = await fetch(`/api/watchlist/${id}`, {
         method: 'DELETE',
-        headers: getAuthHeaders(),
+        headers: getAuthHeaders(credsRef.current),
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
@@ -329,7 +336,13 @@ export default function HomePage() {
       alert(`Gagal menghapus dari Notion: ${err.message}`);
       setItems(prevItems);
     }
-  };
+  }, []);
+
+  const handleEditClick = useCallback((it: WatchItem) => setEditingItem(it), []);
+  const handleImageClick = useCallback(
+    (url: string, title: string) => setLightboxImage({ url, title }),
+    []
+  );
 
   // Initializing credentials state
   if (credentials === undefined) {
@@ -535,9 +548,9 @@ export default function HomePage() {
                 item={item}
                 onUpdateStatus={handleUpdateStatus}
                 onIncrementEpisode={handleIncrementEpisode}
-                onEdit={(it) => setEditingItem(it)}
+                onEdit={handleEditClick}
                 onDelete={handleDeleteItem}
-                onImageClick={(url, title) => setLightboxImage({ url, title })}
+                onImageClick={handleImageClick}
               />
             ))}
           </div>
