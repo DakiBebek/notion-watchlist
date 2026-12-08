@@ -269,10 +269,10 @@ export default React.memo(function WatchlistCard({
       {/* Bottom Section: Episode Progress & Status */}
       <div className="mt-2.5 pt-2.5 border-t border-zinc-850 space-y-2">
         {/* Episode Row (Above Status Selector) */}
-        <div className="flex items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500 shrink-0">Eps</span>
-            <span className="px-2 py-0.5 text-[11px] font-mono font-medium tabular-nums rounded-md bg-zinc-900 text-zinc-200 border border-zinc-800 shadow-inner truncate">
+        <div className="flex items-center justify-between gap-1">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="hidden sm:inline text-[10px] font-mono uppercase tracking-wider text-zinc-500">Eps</span>
+            <span className="px-1.5 sm:px-2 py-0.5 text-[11px] font-mono font-medium tabular-nums whitespace-nowrap rounded-md bg-zinc-900 text-zinc-200 border border-zinc-800 shadow-inner">
               {item.episode === 'None' ? 'Belum Mulai' : item.episode === 'Movie' ? 'Movie' : `Ep. ${item.episode}`}
             </span>
           </div>
@@ -289,9 +289,9 @@ export default React.memo(function WatchlistCard({
                   disabled={isIncrementing}
                   title="Kurangi episode (-1)"
                   aria-label={`Kurangi episode ${item.title}`}
-                  className="inline-flex items-center justify-center w-6 h-6 sm:h-[22px] rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white border border-zinc-800 transition active:scale-90 disabled:opacity-50"
+                  className="inline-flex items-center justify-center w-5 h-5 sm:w-6 sm:h-[22px] rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white border border-zinc-800 transition active:scale-90 disabled:opacity-50"
                 >
-                  <Minus className="w-3 h-3 stroke-[2.5]" />
+                  <Minus className="w-2.5 h-2.5 sm:w-3 sm:h-3 stroke-[2.5]" />
                 </button>
               )}
               <button
@@ -303,7 +303,7 @@ export default React.memo(function WatchlistCard({
                 disabled={isIncrementing}
                 title="Tonton episode selanjutnya (+1)"
                 aria-label={`Tambah episode ${item.title}`}
-                className="inline-flex items-center gap-1 px-2.5 py-1 sm:py-0.5 text-[11px] font-mono font-semibold tabular-nums rounded-md bg-white hover:bg-zinc-200 text-black shadow-sm transition active:scale-90 disabled:opacity-50"
+                className="inline-flex items-center gap-0.5 px-2 sm:px-2.5 py-0.5 text-[11px] font-mono font-semibold tabular-nums rounded-md bg-white hover:bg-zinc-200 text-black shadow-sm transition active:scale-90 disabled:opacity-50"
               >
                 {isIncrementing ? (
                   <Loader2 className="w-3 h-3 animate-spin" />
