@@ -14,6 +14,13 @@ const config: Config = {
         surface: "#121215",
         "surface-card": "#18181b",
         "surface-border": "#27272a",
+        zinc: {
+          850: "#1f1f23",
+        },
+      },
+      fontFamily: {
+        sans: ["var(--font-sans)", "-apple-system", "BlinkMacSystemFont", "sans-serif"],
+        mono: ["var(--font-mono)", "ui-monospace", "SFMono-Regular", "monospace"],
       },
     },
   },

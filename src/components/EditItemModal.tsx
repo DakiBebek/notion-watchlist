@@ -48,6 +48,15 @@ export default function EditItemModal({ item, isOpen, onClose, onSave }: EditIte
     }
   }, [item]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting) onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isSubmitting, onClose]);
+
   if (!isOpen || !item) return null;
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -147,8 +156,14 @@ export default function EditItemModal({ item, isOpen, onClose, onSave }: EditIte
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
-      <div className="relative w-full max-w-md rounded-2xl bg-zinc-950 border border-zinc-800 shadow-2xl p-6 text-zinc-100 animate-in fade-in zoom-in-95 duration-200 my-8">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md overflow-y-auto animate-fade-in"
+      onClick={() => !isSubmitting && onClose()}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-md rounded-2xl bg-zinc-950 border border-zinc-800 shadow-2xl p-6 text-zinc-100 animate-scale-in my-8"
+      >
         <div className="flex items-center justify-between pb-4 border-b border-zinc-850">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-zinc-900 border border-zinc-800 text-white flex items-center justify-center">
@@ -214,11 +229,17 @@ export default function EditItemModal({ item, isOpen, onClose, onSave }: EditIte
             </div>
 
             {(imagePreview || coverUrl) ? (
-              <div className="relative h-40 rounded-xl overflow-hidden border border-zinc-800 bg-zinc-900 flex items-center justify-center group mb-2">
+              <div className="relative h-44 rounded-xl overflow-hidden border border-zinc-800 bg-zinc-950 flex items-center justify-center group mb-2">
+                <img
+                  src={imagePreview || coverUrl}
+                  alt=""
+                  aria-hidden="true"
+                  className="absolute inset-0 w-full h-full object-cover blur-xl opacity-20 scale-125 pointer-events-none"
+                />
                 <img
                   src={imagePreview || coverUrl}
                   alt="Poster Preview"
-                  className="w-full h-full object-cover"
+                  className="relative z-10 w-full h-full object-contain p-1.5"
                 />
                 {isUploading && (
                   <div className="absolute inset-0 bg-black/75 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-xs text-white">

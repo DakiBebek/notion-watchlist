@@ -10,8 +10,9 @@ import ImageLightbox from '@/components/ImageLightbox';
 import ConnectScreen from '@/components/ConnectScreen';
 import SettingsModal from '@/components/SettingsModal';
 import SkeletonGrid from '@/components/SkeletonGrid';
+import ToastContainer, { ToastMessage } from '@/components/Toast';
 import { NotionCredentials, WatchItem, WatchStatus, WatchlistStats } from '@/types/watchlist';
-import { Search, Film, AlertCircle, ArrowUpDown, X, Plus, RotateCcw, KeyRound } from 'lucide-react';
+import { Search, Film, AlertCircle, ArrowUpDown, X, Plus, RotateCcw, KeyRound, ChevronDown } from 'lucide-react';
 
 const STORAGE_KEYS = {
   TOKEN: 'wl_notion_token',
@@ -39,11 +40,22 @@ export default function HomePage() {
     'updatedDesc' | 'updatedAsc' | 'titleAsc' | 'titleDesc' | 'episodeDesc' | 'episodeAsc'
   >('updatedDesc');
 
-  // Modals
+  // Modals & Toasts
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<WatchItem | null>(null);
   const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const showToast = useCallback((type: ToastMessage['type'], message: string) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((curr) => [...curr.slice(-3), { id, type, message }]);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((curr) => curr.filter((t) => t.id !== id));
+  }, []);
 
   const getAuthHeaders = (creds: NotionCredentials | null | undefined = credentials): Record<string, string> => {
     if (!creds) return {};
@@ -159,6 +171,21 @@ export default function HomePage() {
     setLoading(false);
   };
 
+  // Keyboard shortcut: '/' focuses search input when no modal is open
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (isAddOpen || isSettingsOpen || editingItem || lightboxImage) return;
+      const target = e.target as HTMLElement | null;
+      const isTyping = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+      if (e.key === '/' && !isTyping) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isAddOpen, isSettingsOpen, editingItem, lightboxImage]);
+
   // Compute stats
   const stats: WatchlistStats = useMemo(() => {
     return {
@@ -248,11 +275,12 @@ export default function HomePage() {
       if (!res.ok || !data.success) {
         throw new Error(data.error || 'Gagal update status');
       }
+      showToast('success', `Status diubah ke ${newStatus}`);
     } catch (err: any) {
-      alert(`Gagal sinkron status ke Notion: ${err.message}`);
+      showToast('error', `Gagal sinkron status ke Notion: ${err.message}`);
       setItems(prevItems);
     }
-  }, []);
+  }, [showToast]);
 
   // Increment Episode Handler (Optimistic)
   const handleIncrementEpisode = useCallback(async (id: string, currentEp: string) => {
@@ -274,11 +302,12 @@ export default function HomePage() {
       if (!res.ok || !data.success) {
         throw new Error(data.error || 'Gagal update episode');
       }
+      showToast('success', `Progress diperbarui ke Ep. ${nextEp}`);
     } catch (err: any) {
-      alert(`Gagal update episode ke Notion: ${err.message}`);
+      showToast('error', `Gagal update episode ke Notion: ${err.message}`);
       setItems(prevItems);
     }
-  }, []);
+  }, [showToast]);
 
   // Add Item Handler
   const handleAddItem = async (newItemData: {
@@ -297,6 +326,7 @@ export default function HomePage() {
       throw new Error(data.error || 'Gagal menambahkan tontonan');
     }
     setItems((curr) => [data.data, ...curr]);
+    showToast('success', `"${newItemData.title}" ditambahkan ke Notion`);
   };
 
   // Edit Item Handler
@@ -316,6 +346,7 @@ export default function HomePage() {
     setItems((curr) =>
       curr.map((it) => (it.id === id ? result.data : it))
     );
+    showToast('success', `"${data.title}" diperbarui`);
   };
 
   // Delete Item Handler
@@ -332,11 +363,12 @@ export default function HomePage() {
       if (!res.ok || !data.success) {
         throw new Error(data.error || 'Gagal menghapus item');
       }
+      showToast('info', 'Tontonan dihapus dari Notion');
     } catch (err: any) {
-      alert(`Gagal menghapus dari Notion: ${err.message}`);
+      showToast('error', `Gagal menghapus dari Notion: ${err.message}`);
       setItems(prevItems);
     }
-  }, []);
+  }, [showToast]);
 
   const handleEditClick = useCallback((it: WatchItem) => setEditingItem(it), []);
   const handleImageClick = useCallback(
@@ -369,7 +401,7 @@ export default function HomePage() {
         databaseUrl={credentials.databaseUrl}
       />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5">
         {/* Error banner if any */}
         {error && (
           <div className="mb-6 p-4 rounded-2xl bg-zinc-950 border border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
@@ -406,104 +438,140 @@ export default function HomePage() {
         />
 
         {/* Search & Filters Controls */}
-        <div className="my-6 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-          {/* Search Input with Clear Button */}
-          <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500 pointer-events-none" />
-            <input
-              type="text"
-              placeholder="Cari judul anime, film, series..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-zinc-950/80 border border-zinc-850 hover:border-zinc-700 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-white transition"
-            />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-zinc-500 hover:text-white rounded-md transition"
-                title="Hapus pencarian"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 md:pb-0">
-            {/* Sorting Select */}
-            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-zinc-950/80 border border-zinc-850 text-xs text-zinc-300 shrink-0">
-              <ArrowUpDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-              <span className="text-zinc-500 hidden sm:inline">Urutan:</span>
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as any)}
-                aria-label="Urutkan watchlist"
-                className="bg-transparent text-xs text-zinc-200 font-medium focus:outline-none cursor-pointer pr-1"
-              >
-                <option value="updatedDesc" className="bg-zinc-900 text-zinc-200">Update Terbaru</option>
-                <option value="updatedAsc" className="bg-zinc-900 text-zinc-200">Update Terlama</option>
-                <option value="titleAsc" className="bg-zinc-900 text-zinc-200">Judul (A → Z)</option>
-                <option value="titleDesc" className="bg-zinc-900 text-zinc-200">Judul (Z → A)</option>
-                <option value="episodeDesc" className="bg-zinc-900 text-zinc-200">Episode (Tertinggi)</option>
-                <option value="episodeAsc" className="bg-zinc-900 text-zinc-200">Episode (Terendah)</option>
-              </select>
+        <div className="my-4 sm:my-5 space-y-2.5">
+          <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5 sm:gap-3">
+            {/* Search Input with Clear Button */}
+            <div className="relative flex-1 max-w-md">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500 pointer-events-none" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                placeholder="Cari judul anime, film, series... (tekan /)"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setSearchQuery('');
+                    e.currentTarget.blur();
+                  }
+                }}
+                className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-zinc-950/80 border border-zinc-850 hover:border-zinc-700 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-white transition"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-zinc-500 hover:text-white rounded-md transition"
+                  title="Hapus pencarian"
+                  aria-label="Hapus pencarian"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
-            {/* Format Filter Tabs */}
-            <div className="flex items-center p-1 rounded-xl bg-zinc-950/80 border border-zinc-850 text-xs shrink-0">
-              <button
-                onClick={() => setFormatFilter('all')}
-                className={`px-3.5 py-1.5 rounded-lg transition font-medium ${
-                  formatFilter === 'all'
-                    ? 'bg-white text-black shadow-sm font-semibold'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                Semua
-              </button>
-              <button
-                onClick={() => setFormatFilter('series')}
-                className={`px-3.5 py-1.5 rounded-lg transition font-medium flex items-center gap-1.5 ${
-                  formatFilter === 'series'
-                    ? 'bg-white text-black shadow-sm font-semibold'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <span>Series</span>
-                {formatCounts.series > 0 && (
-                  <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                      formatFilter === 'series'
-                        ? 'bg-zinc-200 text-black'
-                        : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
-                    }`}
-                  >
-                    {formatCounts.series}
-                  </span>
-                )}
-              </button>
-              <button
-                onClick={() => setFormatFilter('movie')}
-                className={`px-3.5 py-1.5 rounded-lg transition font-medium flex items-center gap-1.5 ${
-                  formatFilter === 'movie'
-                    ? 'bg-white text-black shadow-sm font-semibold'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                <span>Movie</span>
-                {formatCounts.movie > 0 && (
-                  <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                      formatFilter === 'movie'
-                        ? 'bg-zinc-200 text-black'
-                        : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
-                    }`}
-                  >
-                    {formatCounts.movie}
-                  </span>
-                )}
-              </button>
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 md:pb-0">
+              {/* Sorting Select */}
+              <div className="relative flex items-center gap-1.5 pl-3 pr-7 py-2 rounded-xl bg-zinc-950/80 border border-zinc-850 hover:border-zinc-700 text-xs text-zinc-300 shrink-0 transition">
+                <ArrowUpDown className="w-3.5 h-3.5 text-zinc-400 shrink-0 pointer-events-none" />
+                <span className="text-zinc-500 hidden sm:inline pointer-events-none">Urutan:</span>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as any)}
+                  aria-label="Urutkan watchlist"
+                  className="appearance-none bg-transparent text-xs text-zinc-200 font-medium focus:outline-none cursor-pointer pr-1"
+                >
+                  <option value="updatedDesc" className="bg-zinc-950 text-zinc-200">Update Terbaru</option>
+                  <option value="updatedAsc" className="bg-zinc-950 text-zinc-200">Update Terlama</option>
+                  <option value="titleAsc" className="bg-zinc-950 text-zinc-200">Judul (A → Z)</option>
+                  <option value="titleDesc" className="bg-zinc-950 text-zinc-200">Judul (Z → A)</option>
+                  <option value="episodeDesc" className="bg-zinc-950 text-zinc-200">Episode (Tertinggi)</option>
+                  <option value="episodeAsc" className="bg-zinc-950 text-zinc-200">Episode (Terendah)</option>
+                </select>
+                <ChevronDown className="w-3.5 h-3.5 text-zinc-500 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+              </div>
+
+              {/* Format Filter Tabs */}
+              <div className="flex items-center p-1 rounded-xl bg-zinc-950/80 border border-zinc-850 text-xs shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setFormatFilter('all')}
+                  className={`px-3 sm:px-3.5 py-1.5 rounded-lg transition font-medium ${
+                    formatFilter === 'all'
+                      ? 'bg-white text-black shadow-sm font-semibold'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Semua
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFormatFilter('series')}
+                  className={`px-3 sm:px-3.5 py-1.5 rounded-lg transition font-medium flex items-center gap-1.5 ${
+                    formatFilter === 'series'
+                      ? 'bg-white text-black shadow-sm font-semibold'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <span>Series</span>
+                  {formatCounts.series > 0 && (
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono tabular-nums ${
+                        formatFilter === 'series'
+                          ? 'bg-zinc-200 text-black'
+                          : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
+                      }`}
+                    >
+                      {formatCounts.series}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFormatFilter('movie')}
+                  className={`px-3 sm:px-3.5 py-1.5 rounded-lg transition font-medium flex items-center gap-1.5 ${
+                    formatFilter === 'movie'
+                      ? 'bg-white text-black shadow-sm font-semibold'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <span>Movie</span>
+                  {formatCounts.movie > 0 && (
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono tabular-nums ${
+                        formatFilter === 'movie'
+                          ? 'bg-zinc-200 text-black'
+                          : 'bg-zinc-900 text-zinc-400 border border-zinc-800'
+                      }`}
+                    >
+                      {formatCounts.movie}
+                    </span>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
+
+          {/* Active filter summary */}
+          {!loading && (activeFilter !== 'All' || formatFilter !== 'all' || searchQuery.trim() !== '') && (
+            <div className="flex items-center justify-between text-xs text-zinc-400 px-1">
+              <span className="font-mono tabular-nums">
+                Menampilkan <strong className="text-white">{filteredItems.length}</strong> dari {items.length} tontonan
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveFilter('All');
+                  setFormatFilter('all');
+                  setSearchQuery('');
+                }}
+                className="inline-flex items-center gap-1 text-zinc-400 hover:text-white underline underline-offset-4 transition"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Reset filter</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Content Grid / Skeletons */}
@@ -541,7 +609,7 @@ export default function HomePage() {
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4 animate-in fade-in duration-300">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4 animate-fade-in">
             {filteredItems.map((item) => (
               <WatchlistCard
                 key={item.id}
@@ -588,6 +656,9 @@ export default function HomePage() {
         title={lightboxImage?.title || ''}
         onClose={() => setLightboxImage(null)}
       />
+
+      {/* Toast Notifications */}
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

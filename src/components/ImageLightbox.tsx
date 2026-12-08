@@ -34,7 +34,7 @@ export default function ImageLightbox({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/90 backdrop-blur-md animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/90 backdrop-blur-md animate-fade-in"
       onClick={onClose}
     >
       {/* Top action bar */}
@@ -75,7 +75,7 @@ export default function ImageLightbox({
         <img
           src={imageUrl}
           alt={title}
-          className="max-h-[85vh] max-w-[92vw] sm:max-w-[85vw] object-contain rounded-2xl shadow-2xl border border-zinc-800 animate-in zoom-in-95 duration-200"
+          className="max-h-[85vh] max-w-[92vw] sm:max-w-[85vw] object-contain rounded-2xl shadow-2xl border border-zinc-800 animate-scale-in"
         />
       </div>
     </div>
