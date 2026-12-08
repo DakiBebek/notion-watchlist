@@ -44,8 +44,10 @@ textarea:focus-visible {
   background: #3f3f46;
 }
 
-/* Minimalist Card Hover Elevation */
+/* Minimalist Card Hover Elevation & Render Optimization */
 .minimal-card {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 420px;
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, box-shadow 0.2s ease;
 }
 .minimal-card:hover {

@@ -12,13 +12,14 @@ import SettingsModal from '@/components/SettingsModal';
 import SkeletonGrid from '@/components/SkeletonGrid';
 import ToastContainer, { ToastMessage } from '@/components/Toast';
 import { NotionCredentials, WatchItem, WatchStatus, WatchlistStats } from '@/types/watchlist';
-import { Search, Film, AlertCircle, ArrowUpDown, X, Plus, RotateCcw, KeyRound, ChevronDown } from 'lucide-react';
+import { Search, Film, AlertCircle, ArrowUpDown, ArrowUp, X, Plus, RotateCcw, KeyRound, ChevronDown } from 'lucide-react';
 
 const STORAGE_KEYS = {
   TOKEN: 'wl_notion_token',
   DATABASE_ID: 'wl_notion_database_id',
   DB_TITLE: 'wl_notion_db_title',
   DB_URL: 'wl_notion_db_url',
+  SORT_BY: 'wl_sort_by',
 };
 
 export default function HomePage() {
@@ -46,6 +47,7 @@ export default function HomePage() {
   const [editingItem, setEditingItem] = useState<WatchItem | null>(null);
   const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [showScrollTop, setShowScrollTop] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const showToast = useCallback((type: ToastMessage['type'], message: string) => {
@@ -129,6 +131,11 @@ export default function HomePage() {
   };
 
   useEffect(() => {
+    const savedSort = localStorage.getItem(STORAGE_KEYS.SORT_BY);
+    if (savedSort && ['updatedDesc', 'updatedAsc', 'titleAsc', 'titleDesc', 'episodeDesc', 'episodeAsc'].includes(savedSort)) {
+      setSortBy(savedSort as any);
+    }
+
     const savedToken = localStorage.getItem(STORAGE_KEYS.TOKEN);
     const savedDbId = localStorage.getItem(STORAGE_KEYS.DATABASE_ID);
 
@@ -185,6 +192,13 @@ export default function HomePage() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isAddOpen, isSettingsOpen, editingItem, lightboxImage]);
+
+  // Show scroll-to-top button after scrolling down
+  useEffect(() => {
+    const onScroll = () => setShowScrollTop(window.scrollY > 400);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   // Compute stats
   const stats: WatchlistStats = useMemo(() => {
@@ -303,6 +317,34 @@ export default function HomePage() {
         throw new Error(data.error || 'Gagal update episode');
       }
       showToast('success', `Progress diperbarui ke Ep. ${nextEp}`);
+    } catch (err: any) {
+      showToast('error', `Gagal update episode ke Notion: ${err.message}`);
+      setItems(prevItems);
+    }
+  }, [showToast]);
+
+  // Decrement Episode Handler (Optimistic)
+  const handleDecrementEpisode = useCallback(async (id: string, currentEp: string) => {
+    const epNum = parseInt(currentEp, 10);
+    if (isNaN(epNum) || epNum <= 1) return;
+    const prevEp = String(epNum - 1);
+
+    const prevItems = [...itemsRef.current];
+    setItems((curr) =>
+      curr.map((it) => (it.id === id ? { ...it, episode: prevEp } : it))
+    );
+
+    try {
+      const res = await fetch(`/api/watchlist/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders(credsRef.current) },
+        body: JSON.stringify({ episode: prevEp }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Gagal update episode');
+      }
+      showToast('success', `Progress dikembalikan ke Ep. ${prevEp}`);
     } catch (err: any) {
       showToast('error', `Gagal update episode ke Notion: ${err.message}`);
       setItems(prevItems);
@@ -477,7 +519,11 @@ export default function HomePage() {
                 <span className="text-zinc-500 hidden sm:inline pointer-events-none">Urutan:</span>
                 <select
                   value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as any)}
+                  onChange={(e) => {
+                    const val = e.target.value as any;
+                    setSortBy(val);
+                    localStorage.setItem(STORAGE_KEYS.SORT_BY, val);
+                  }}
                   aria-label="Urutkan watchlist"
                   className="appearance-none bg-transparent text-xs text-zinc-200 font-medium focus:outline-none cursor-pointer pr-1"
                 >
@@ -609,13 +655,14 @@ export default function HomePage() {
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4 animate-fade-in">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 sm:gap-4 animate-fade-in">
             {filteredItems.map((item) => (
               <WatchlistCard
                 key={item.id}
                 item={item}
                 onUpdateStatus={handleUpdateStatus}
                 onIncrementEpisode={handleIncrementEpisode}
+                onDecrementEpisode={handleDecrementEpisode}
                 onEdit={handleEditClick}
                 onDelete={handleDeleteItem}
                 onImageClick={handleImageClick}
@@ -656,6 +703,19 @@ export default function HomePage() {
         title={lightboxImage?.title || ''}
         onClose={() => setLightboxImage(null)}
       />
+
+      {/* Scroll to Top Button */}
+      {showScrollTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          aria-label="Kembali ke atas"
+          title="Kembali ke atas"
+          className="fixed bottom-5 left-5 z-40 p-2.5 rounded-full bg-zinc-950/90 hover:bg-white text-zinc-300 hover:text-black border border-zinc-800 hover:border-white backdrop-blur-md shadow-xl transition active:scale-95 animate-fade-in"
+        >
+          <ArrowUp className="w-4 h-4" />
+        </button>
+      )}
 
       {/* Toast Notifications */}
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

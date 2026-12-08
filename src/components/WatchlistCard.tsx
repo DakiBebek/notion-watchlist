@@ -1,13 +1,14 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Plus, ExternalLink, MoreVertical, Edit2, Trash2, Maximize2, ChevronDown, Loader2, Check } from 'lucide-react';
+import { Plus, Minus, ExternalLink, MoreVertical, Edit2, Trash2, Maximize2, ChevronDown, Loader2, Check } from 'lucide-react';
 import { WatchItem, WatchStatus } from '@/types/watchlist';
 
 interface WatchlistCardProps {
   item: WatchItem;
   onUpdateStatus: (id: string, newStatus: WatchStatus) => Promise<void>;
   onIncrementEpisode: (id: string, currentEp: string) => Promise<void>;
+  onDecrementEpisode?: (id: string, currentEp: string) => Promise<void>;
   onEdit: (item: WatchItem) => void;
   onDelete: (id: string) => Promise<void>;
   onImageClick?: (url: string, title: string) => void;
@@ -17,6 +18,7 @@ export default React.memo(function WatchlistCard({
   item,
   onUpdateStatus,
   onIncrementEpisode,
+  onDecrementEpisode,
   onEdit,
   onDelete,
   onImageClick,
@@ -50,13 +52,25 @@ export default React.memo(function WatchlistCard({
     }
   };
 
+  const handlePrevEpisode = async () => {
+    if (isUpdating || isIncrementing || !onDecrementEpisode) return;
+    setIsIncrementing(true);
+    try {
+      await onDecrementEpisode(item.id, item.episode);
+    } finally {
+      setIsIncrementing(false);
+    }
+  };
+
   const closeMenu = () => {
     setShowMenu(false);
     setConfirmingDelete(false);
   };
 
-  const isNumericEpisode = !isNaN(parseInt(item.episode, 10));
+  const parsedEp = parseInt(item.episode, 10);
+  const isNumericEpisode = !isNaN(parsedEp);
   const canIncrementEpisode = isNumericEpisode && item.status !== 'Finish';
+  const canDecrementEpisode = canIncrementEpisode && parsedEp > 1 && !!onDecrementEpisode;
 
   // Minimalist monochrome status styling
   const getStatusBadge = (status: WatchStatus) => {
@@ -132,8 +146,13 @@ export default React.memo(function WatchlistCard({
                 }`}
               />
 
-              {/* Hover Zoom Hint */}
-              <div className="absolute inset-0 z-20 bg-black/45 opacity-0 group-hover/img:opacity-100 transition-opacity duration-200 flex items-center justify-center pointer-events-none">
+              {/* Mobile touch zoom indicator */}
+              <div className="sm:hidden absolute bottom-2 right-2 z-20 p-1.5 rounded-lg bg-black/70 backdrop-blur-sm text-white/80 border border-white/15 pointer-events-none">
+                <Maximize2 className="w-3 h-3" />
+              </div>
+
+              {/* Hover Zoom Hint (desktop) */}
+              <div className="hidden sm:flex absolute inset-0 z-20 bg-black/45 opacity-0 group-hover/img:opacity-100 transition-opacity duration-200 items-center justify-center pointer-events-none">
                 <div className="p-1.5 px-3 rounded-lg bg-black/85 backdrop-blur-md text-white border border-white/20 shadow-lg transform scale-95 group-hover/img:scale-100 transition-transform flex items-center gap-1.5 text-xs font-medium">
                   <Maximize2 className="w-3.5 h-3.5" />
                   <span>Lihat Full</span>
@@ -259,26 +278,43 @@ export default React.memo(function WatchlistCard({
           </div>
 
           {canIncrementEpisode ? (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleNextEpisode();
-              }}
-              disabled={isIncrementing}
-              title="Tonton episode selanjutnya (+1)"
-              aria-label={`Tambah episode ${item.title}`}
-              className="inline-flex items-center gap-1 px-2.5 py-1 sm:py-0.5 text-[11px] font-mono font-semibold tabular-nums rounded-md bg-white hover:bg-zinc-200 text-black shadow-sm transition active:scale-90 disabled:opacity-50 shrink-0"
-            >
-              {isIncrementing ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              ) : (
-                <>
-                  <Plus className="w-3 h-3 stroke-[3]" />
-                  <span>1</span>
-                </>
+            <div className="flex items-center gap-1 shrink-0">
+              {canDecrementEpisode && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handlePrevEpisode();
+                  }}
+                  disabled={isIncrementing}
+                  title="Kurangi episode (-1)"
+                  aria-label={`Kurangi episode ${item.title}`}
+                  className="inline-flex items-center justify-center w-6 h-6 sm:h-[22px] rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white border border-zinc-800 transition active:scale-90 disabled:opacity-50"
+                >
+                  <Minus className="w-3 h-3 stroke-[2.5]" />
+                </button>
               )}
-            </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleNextEpisode();
+                }}
+                disabled={isIncrementing}
+                title="Tonton episode selanjutnya (+1)"
+                aria-label={`Tambah episode ${item.title}`}
+                className="inline-flex items-center gap-1 px-2.5 py-1 sm:py-0.5 text-[11px] font-mono font-semibold tabular-nums rounded-md bg-white hover:bg-zinc-200 text-black shadow-sm transition active:scale-90 disabled:opacity-50"
+              >
+                {isIncrementing ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <>
+                    <Plus className="w-3 h-3 stroke-[3]" />
+                    <span>1</span>
+                  </>
+                )}
+              </button>
+            </div>
           ) : item.status === 'Finish' ? (
             <span className="inline-flex items-center gap-1 text-[10px] font-mono font-medium text-zinc-400 px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 shrink-0">
               <Check className="w-3 h-3 text-zinc-400" />
